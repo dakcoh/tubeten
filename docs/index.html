@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TubeTen 운영 흐름</title>
+<meta name="description" content="YouTube 순위 서비스 TubeTen의 운영 구조를 직접 돌려 보는 페이지. 장애 주입, 수집 성능 비교, 순차 배포, 보안 계층.">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#121216);--ink:light-dark(#17181c,#ecebef);--mute:light-dark(#5d6069,#a3a4ad);
+--line:light-dark(#e4e2e8,#2c2b33);--soft:light-dark(#f6f4f7,#1b1a20);--panel:light-dark(#ffffff,#18171d);
+--acc:light-dark(#c2185b,#ff5c95);--accsoft:light-dark(#fce8f0,#3a1524);--ok:light-dark(#11795a,#4fd3a3);--oksoft:light-dark(#e3f5ee,#0f2e24);
+--bad:light-dark(#c4361c,#ff7a5c);--badsoft:light-dark(#fde9e4,#3a1a12);--node:light-dark(#ffffff,#1f1e25)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+html{scroll-padding-top:72px}
+body{background:var(--bg);color:var(--ink);word-break:keep-all;font:16px/1.6 "Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.1;margin:6px 0 12px;letter-spacing:-.02em}
+h2{font-size:clamp(23px,2.8vw,30px);line-height:1.2;margin:0 0 10px;letter-spacing:-.01em}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:66ch}
+a{color:var(--acc)}
+code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.lead{color:var(--mute);font-size:17px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--acc)}
+.brand svg{width:26px;height:26px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:10px;color:var(--mute);font-size:15px}
+.facts b{color:var(--ink)}
+.terms{display:flex;flex-wrap:wrap;gap:8px 22px;margin:16px 0 0;padding:12px 16px;border-radius:12px;background:var(--soft);font-size:14.5px}
+.terms b{color:var(--acc);margin-right:6px}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg);white-space:nowrap}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{flex:none;color:var(--ink);text-decoration:none;padding:8px 12px;border-radius:999px;font-size:15px}
+nav a:hover,nav a:focus-visible{background:var(--accsoft);color:var(--acc)}
+button,select{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500}
+button:hover{border-color:var(--acc)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button[aria-pressed=true]{background:var(--accsoft);border-color:var(--acc);color:var(--acc)}
+select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 10px;font-size:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.note{font-size:13px;color:var(--mute)}
+.result{font-size:18px;font-weight:700;margin-top:8px}
+.result.ok{color:var(--ok)}.result.bad{color:var(--bad)}
+section.band:nth-of-type(odd){background:var(--soft)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px;align-items:start}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.ticks{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:6px}
+.ticks li{padding-left:24px;position:relative}
+.ticks li::before{content:"";position:absolute;left:4px;top:.5em;width:10px;height:6px;border-left:2px solid var(--acc);border-bottom:2px solid var(--acc);transform:rotate(-45deg)}
+/* live sim */
+.sim{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:20px;margin-top:22px;align-items:start}
+@media(max-width:860px){.sim{grid-template-columns:minmax(0,1fr)}.sim .main,.sim .side{display:contents}.stage{order:1}.side>.card:first-child{order:2}.side>.card:nth-child(2){order:3}.main>.card{order:4}}
+.stage{background:var(--soft);border-radius:16px;padding:10px}
+.stage svg{width:100%;height:auto;display:block}
+.side,.main{display:flex;flex-direction:column;gap:14px}
+.stat{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px;margin:14px 0 0}
+.stat dt{color:var(--mute)}.stat dd{margin:0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.clock{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.faults{display:grid;gap:8px}
+.fault{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;min-height:44px}
+.fault input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--acc);flex:none}
+.fault small{display:block;color:var(--mute);font-size:13px;line-height:1.4}
+.fault:has(input:checked){border-color:var(--bad);background:var(--badsoft)}
+.log{list-style:none;margin:0;padding:0;font-size:14px;height:190px;overflow:auto}
+.log li{padding:6px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:3.4em 1fr;gap:8px}
+.log time{color:var(--mute);font-variant-numeric:tabular-nums}
+.log .bad{color:var(--bad)}.log .ok{color:var(--ok)}.log .acc{color:var(--acc)}
+/* collection race */
+.big{font-size:clamp(36px,5.6vw,56px);font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.big.acc{color:var(--acc)}
+.track{margin:18px 0}
+.track header{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:6px}
+.track header span{font-variant-numeric:tabular-nums;font-weight:700;font-size:20px}
+.bar{height:16px;background:var(--line);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--mute);border-radius:999px}
+.bar.acc i{background:var(--acc)}
+.chunks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-top:10px}
+.chunk{height:38px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:12px;display:grid;place-items:center;color:var(--mute);transition:background .2s}
+.chunk.wait{background:var(--soft);border-style:dashed}
+.chunk.que{background:var(--accsoft);color:var(--acc)}
+.chunk.save{background:var(--acc);color:#fff;border-color:var(--acc)}
+.chunk.done{background:var(--oksoft);color:var(--ok);border-color:transparent}
+.slots{display:flex;gap:4px;margin-top:8px;align-items:center;font-size:13px;color:var(--mute)}
+.slots i{width:18px;height:18px;border-radius:5px;background:var(--line)}
+.slots i.on{background:var(--acc)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+/* deploy */
+.cmd{margin:12px 0;padding:10px 12px;border-radius:10px;background:var(--soft);font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.ctr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.box{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--panel);font-size:14px;transition:background .25s,border-color .25s}
+.box b{display:block;font-size:14px}.box span{font-size:13px;color:var(--mute)}
+.box.new{background:var(--oksoft);border-color:transparent}.box.new span{color:var(--ok)}
+.box.busy{background:var(--accsoft);border-color:var(--acc)}.box.busy span{color:var(--acc)}
+.box.fail{background:var(--badsoft);border-color:var(--bad)}.box.fail span{color:var(--bad)}
+.split{margin:14px 0 6px}
+.bar2{display:flex;height:14px;border-radius:999px;overflow:hidden;background:var(--line);margin:4px 0}
+.bar2 i{display:block;height:100%;transition:width .35s}
+#dA1{background:var(--acc)}#dA2{background:var(--ink);opacity:.55}
+.plan{list-style:none;padding:0;margin:12px 0;display:grid;gap:4px;font-size:14.5px}
+.plan li{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;color:var(--mute)}
+.plan li::before{content:"";width:14px;height:14px;margin-top:4px;border-radius:50%;border:2px solid var(--line)}
+.plan li.now{color:var(--ink);font-weight:500}.plan li.now::before{border-color:var(--acc);background:var(--accsoft)}
+.plan li.ok{color:var(--ink)}.plan li.ok::before{background:var(--ok);border-color:var(--ok)}
+.plan li.bad{color:var(--bad);font-weight:500}.plan li.bad::before{background:var(--bad);border-color:var(--bad)}
+.plan li.off{opacity:.45}
+/* security */
+.sec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:20px;margin-top:20px;align-items:start}
+@media(max-width:860px){.sec{grid-template-columns:minmax(0,1fr)}}
+.atk{display:grid;gap:6px}
+.atk button{text-align:left;display:grid;gap:2px;padding:10px 14px}
+.atk button small{color:var(--mute);font-weight:400;font-size:13px}
+.layers{display:grid;gap:6px;margin-bottom:12px}
+.ly{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);transition:background .25s}
+.ly b{font-size:15px}.ly small{grid-column:1;color:var(--mute);font-size:13px}
+.ly em{grid-row:1/3;grid-column:2;font-style:normal;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px}
+.ly.pass{background:var(--oksoft);border-color:transparent}.ly.pass em{color:var(--ok)}
+.ly.stop{background:var(--badsoft);border-color:var(--bad)}.ly.stop em{background:var(--bad);color:#fff}
+.ly.rest{opacity:.4}
+pre{margin:0;background:var(--soft);border-radius:12px;padding:12px 14px;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+footer{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="6" fill="currentColor"/><path d="M13 11v10l8-5z" fill="#fff"/></svg>tubeten</div>
+  <h1>TubeTen 운영 흐름</h1>
+  <p class="lead">한국·미국·일본의 YouTube 영상 통계를 30분마다 수집하고, 매시간 순위를 발행한 서비스입니다. 아래 장애를 직접 켜 보면 시스템이 어떻게 버티는지 볼 수 있습니다.</p>
+  <div class="facts"><span><b>2026.01 – 11</b> 1인 기획·개발·운영</span><span><b>AWS Lightsail</b> 2 vCPU · 8GB 서버 1대</span><span><b>컨테이너 9개</b> Docker Compose</span></div>
+  <div class="terms"><span><b>회차</b>매시간 발행하는 순위 한 묶음</span><span><b>스냅샷</b>30분마다 저장한 영상 통계</span><span><b>후보 수집</b>순위에 올릴 영상을 찾는 작업</span></div>
+
+  <div class="sim" id="live">
+   <div class="main">
+   <div class="stage">
+    <svg id="dia" viewBox="0 0 900 410" role="img" aria-label="운영 구조 시뮬레이션: Batch가 YouTube API에서 수집해 MySQL에 저장하고, 방문자 요청은 Nginx, Nuxt, API를 거쳐 Redis 또는 MySQL에서 응답합니다."></svg>
+   </div>
+   <div class="card"><h3>운영 로그</h3><ol class="log" id="log" aria-live="polite"></ol></div>
+   </div>
+   <div class="side">
+    <div class="card">
+     <div class="row" style="justify-content:space-between">
+      <div><div class="note">시뮬레이션 시각 (KST)</div><div class="clock" id="clock">21:50</div></div>
+      <div class="row"><button id="play" class="pri" aria-pressed="false">일시정지</button>
+       <select id="speed" aria-label="속도"><option value="1.5">느리게</option><option value="3" selected>보통</option><option value="7">빠르게</option></select></div>
+     </div>
+     <dl class="stat">
+      <dt>공개 중인 회차</dt><dd id="sPub">21:00</dd>
+      <dt>마지막 스냅샷</dt><dd id="sCol">21:30</dd>
+      <dt>조회 응답 경로</dt><dd id="sPath">Redis 캐시</dd>
+     </dl>
+    </div>
+    <div class="card">
+     <h3>장애 켜 보기</h3>
+     <div class="faults">
+      <label class="fault"><input type="checkbox" id="fRedis"><span>Redis 장애<small>캐시를 못 읽으면 MySQL에서 응답합니다</small></span></label>
+      <label class="fault"><input type="checkbox" id="fTimeout"><span>후보 수집 시간 초과<small>다음 정각의 후보 수집이 제한 시간을 넘깁니다</small></span></label>
+      <label class="fault"><input type="checkbox" id="fPartial"><span>불완전한 회차<small>다음 회차의 대시보드 집계가 빠집니다</small></span></label>
+     </div>
+    </div>
+   </div>
+  </div>
+  <p class="note" style="margin-top:10px">구조와 처리 규칙은 운영 코드와 설정을 따랐습니다. 시간은 압축했고, 요청량과 처리 시간은 실제 값이 아닙니다.</p>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="섹션"><a href="#live">시뮬레이션</a><a href="#collect">수집 9분 → 35초</a><a href="#deploy">순차 배포</a><a href="#security">보안 계층</a><a href="https://github.com/dakcoh/tubeten">GitHub README</a></nav>
+
+<section class="band" id="collect">
+ <div class="wrap two">
+  <div>
+   <h2>외부 API 대기와 DB 저장을 분리해 수집 시간을 줄였습니다</h2>
+   <p>영상 약 790개의 통계를 모으는 데 9분 넘게 걸렸습니다. YouTube API 응답을 기다리는 일과 DB에 저장하는 일이 한 흐름에 섞여 있었기 때문입니다.</p>
+   <p>영상 ID를 50개씩 묶어 동시에 요청하고, 응답을 받은 뒤에만 짧게 저장했습니다. DB 저장은 동시에 8개까지만 허용해 커넥션이 바닥나지 않게 했습니다.</p>
+   <div class="row" style="gap:28px;margin:18px 0 6px"><div><div class="note">개선 전</div><div class="big">9분 24초</div></div><div><div class="note">개선 후</div><div class="big acc">약 35초</div></div></div>
+   <p class="note">수치는 당시 운영 기록입니다. 애니메이션은 20배 빠르게 재생하며, 묶음별 응답 시간은 예시입니다.</p>
+  </div>
+  <div class="card">
+   <div class="row" style="justify-content:space-between"><h3>영상 약 790개 수집</h3><button id="race" class="pri">다시 실행</button></div>
+   <div class="track"><header><b>개선 전</b><span id="tB">0:00</span></header><div class="bar"><i id="bB"></i></div></div>
+   <div class="track"><header><b>개선 후</b><span id="tA">0:00</span></header><div class="bar acc"><i id="bA"></i></div>
+    <div class="chunks" id="chunks"></div>
+    <div class="slots" id="slots"></div>
+    <div class="legend"><span style="--c:var(--soft)">API 응답 대기</span><span style="--c:var(--accsoft)">저장 차례 대기</span><span style="--c:var(--acc)">저장 중</span><span style="--c:var(--oksoft)">완료</span></div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="deploy">
+ <div class="wrap two">
+  <div>
+   <h2>한 대씩 교체하고, 상태 검사를 통과해야 다음으로 넘어갔습니다</h2>
+   <p>처음에는 서버에서 직접 빌드해서, 검증한 코드와 실행 중인 결과물을 연결하기 어려웠습니다. 그래서 CI를 통과한 커밋만 이미지로 만들고, 서버는 그 이미지를 받아 교체만 하도록 바꿨습니다.</p>
+   <p>API와 메인 웹은 두 대씩 두고 한 대씩 다시 띄웠습니다. 교체 중인 쪽으로 간 요청은 Nginx가 다른 쪽으로 다시 보냅니다.</p>
+   <ul class="ticks">
+    <li>40자 커밋 SHA가 아니면 시작하지 않음</li>
+    <li>동시에 두 번 배포되지 않도록 잠금</li>
+    <li>이미지를 하나라도 못 받으면 아무것도 교체하지 않음</li>
+    <li>상태 검사에 실패하면 그 자리에서 멈춤</li>
+   </ul>
+  </div>
+  <div class="card">
+   <div class="row" style="justify-content:space-between;gap:10px">
+    <h3 style="margin:0">배포 실행해 보기</h3>
+    <select id="dScn" aria-label="배포 상황"><option value="ok">정상 배포</option><option value="tag">SHA 대신 latest 지정</option><option value="pull">이미지 받기 실패</option><option value="health">api-2 상태 검사 실패</option></select>
+   </div>
+   <div class="cmd" id="dCmd"></div>
+   <div class="ctr" id="dCtr"></div>
+   <div class="split"><div class="note">API 요청 분배</div><div class="bar2"><i id="dA1"></i><i id="dA2"></i></div><div class="row note" style="justify-content:space-between"><span id="dA1t">api-1 50%</span><span id="dA2t">api-2 50%</span></div></div>
+   <ol class="plan" id="dPlan"></ol>
+   <div class="row" id="dBtns"><button id="dRun" class="pri">배포 시작</button><button id="dReset">처음으로</button></div>
+   <div class="result" id="dRes" aria-live="polite"></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="security">
+ <div class="wrap">
+  <h2>공격을 하나 골라, 어느 계층에서 막히는지 확인해 보세요</h2>
+  <p>외부에 열린 곳은 Nginx의 80·443 포트뿐입니다. 그 뒤로 여러 계층이 차례로 요청을 걸러, 한 곳이 뚫려도 다음 계층이 막도록 했습니다.</p>
+  <div class="sec">
+   <div class="atk" id="atk" role="group" aria-label="공격 시나리오"></div>
+   <div class="card">
+    <div class="layers" id="layers"></div>
+    <pre id="sRes"></pre>
+    <p id="sWhy" style="margin:12px 0 0"></p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<footer class="band"><div class="wrap">
+ <p>TubeTen · 2026년 1월부터 11월까지 운영한 1인 프로젝트입니다. 소스 코드는 비공개이며, 이 페이지의 동작은 운영 코드, Compose·Nginx 설정, 배포 스크립트를 기준으로 만들었습니다. 설계 판단과 한계는 <a href="https://github.com/dakcoh/tubeten">GitHub README</a>에 정리했습니다.</p>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS='http://www.w3.org/2000/svg';
+
+/* ---------- 1. Live simulation ---------- */
+const N={
+ yt:{x:100,y:80,t:'YouTube',s:'Data API'},
+ batch:{x:330,y:80,t:'Batch ×1',s:'대기 중'},
+ db:{x:760,y:210,t:'MySQL 8',s:'스냅샷 · 순위'},
+ redis:{x:760,y:340,t:'Redis 7',s:'조회 캐시'},
+ user:{x:100,y:340,t:'방문자',s:'브라우저 · 크롤러'},
+ nginx:{x:265,y:340,t:'Nginx',s:'HTTPS'},
+ web:{x:430,y:340,t:'Nuxt SSR',s:'메인 ×2 · Shorts ×1'},
+ api:{x:595,y:340,t:'Spring API ×2',s:'공개 · 관리자'}
+};
+/* edges are right-angle polylines between node edges */
+const E={
+ 'yt>batch':[[170,80],[260,80]],
+ 'batch>db':[[400,96],[760,96],[760,182]],
+ 'batch>redis':[[400,64],[870,64],[870,340],[830,340]],
+ 'user>nginx':[[170,340],[195,340]],
+ 'nginx>web':[[335,340],[360,340]],
+ 'web>api':[[500,340],[525,340]],
+ 'api>redis':[[665,340],[690,340]],
+ 'api>db':[[595,312],[595,210],[690,210]]
+};
+const svg=$('dia');
+const el=(tag,a,p)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e};
+el('rect',{x:186,y:28,width:704,height:370,rx:18,fill:'none',stroke:'var(--line)','stroke-width':2,'stroke-dasharray':'6 6'});
+el('text',{x:204,y:388,fill:'var(--mute)','font-size':13}).textContent='AWS Lightsail · 서버 1대 · Docker Compose';
+for(const k in E)el('polyline',{points:E[k].map(p=>p.join(',')).join(' '),fill:'none',stroke:'var(--line)','stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round'});
+const gDots=el('g',{});
+for(const k in N){const n=N[k];const g=el('g',{});
+ n.box=el('rect',{x:n.x-70,y:n.y-28,width:140,height:56,rx:12,fill:'var(--node)',stroke:'var(--line)','stroke-width':2},g);
+ el('text',{x:n.x,y:n.y-3,'text-anchor':'middle','font-size':16,'font-weight':700,fill:'var(--ink)'},g).textContent=n.t;
+ n.sub=el('text',{x:n.x,y:n.y+16,'text-anchor':'middle','font-size':12.5,fill:'var(--mute)'},g);n.sub.textContent=n.s}
+svg.appendChild(gDots);
+const mark=el('g',{opacity:0});
+el('circle',{cx:0,cy:0,r:12,fill:'var(--bad)'},mark);el('path',{d:'M-5-5L5 5M5-5L-5 5',stroke:'#fff','stroke-width':3,'stroke-linecap':'round'},mark);
+mark.setAttribute('transform','translate(677.5 340)');
+function route(a,b){const p=E[a+'>'+b]||[...E[b+'>'+a]].reverse();
+ let len=0;const seg=[];for(let i=1;i<p.length;i++){const l=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);seg.push(l);len+=l}
+ return t=>{let d=t*len;for(let i=0;i<seg.length;i++){if(d<=seg[i]||i===seg.length-1){const r=seg[i]?Math.min(1,d/seg[i]):1;return [p[i][0]+(p[i+1][0]-p[i][0])*r,p[i][1]+(p[i+1][1]-p[i][1])*r]}d-=seg[i]}}}
+
+const dots=[];
+function send(a,b,color,ms=900,cb){const at=route(a,b),[x,y]=at(0);const d=el('circle',{r:6,fill:color,cx:x,cy:y},gDots);dots.push({d,at,t:0,ms,cb})}
+function nodeState(k,sub,tone){const n=N[k];n.sub.textContent=sub??n.s;
+ n.box.setAttribute('stroke',tone==='acc'?'var(--acc)':tone==='bad'?'var(--bad)':tone==='ok'?'var(--ok)':'var(--line)')}
+function flash(k,tone,ms=700){nodeState(k,N[k].sub.textContent,tone);setTimeout(()=>{if(!N[k].busy)nodeState(k,N[k].sub.textContent)},ms)}
+
+let sim=21*60+50,running=!reduce,speed=3,pub='21:00',col='21:30';
+const fmt=m=>{m=((Math.floor(m)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const logEl=$('log');
+function log(msg,tone){const li=document.createElement('li');const t=document.createElement('time');t.textContent=fmt(sim);const s=document.createElement('span');s.textContent=msg;if(tone)s.className=tone;li.append(t,s);logEl.prepend(li);while(logEl.children.length>40)logEl.lastChild.remove()}
+function stats(){$('sPub').textContent=pub;$('sCol').textContent=col;$('sPath').textContent=$('fRedis').checked?'MySQL (캐시 우회)':'Redis 캐시';$('clock').textContent=fmt(sim)}
+
+const timers=[];
+function later(simMin,fn){timers.push({at:sim+simMin,fn})}
+function collect(){
+ const label=fmt(sim);const late=$('fTimeout').checked&&Math.round(sim)%60===0;
+ N.batch.busy=true;nodeState('batch','스냅샷 수집','acc');log(label+' 스냅샷 수집 시작 · 영상 50개씩 묶어 요청','acc');
+ for(let i=0;i<5;i++)setTimeout(()=>send('yt','batch','var(--acc)',800),i*180/(speed/3));
+ if(late){
+  later(3,()=>{nodeState('batch','시간 초과','bad');log('후보 수집 시간 초과 → 대기 중인 작업만 취소하고 실행 풀을 새로 만듦','bad');
+   log('실행 중인 작업은 강제로 끊지 않음 (끊으면 Redis 연결이 깨짐)','bad');
+   $('fTimeout').checked=false;
+   later(2,()=>{nodeState('batch','새 실행 풀','acc');log('다음 작업은 새 실행 풀에서 바로 시작','ok');saveSnap(label)});
+   later(16,()=>{log('늦어진 후보 수집이 실제로 끝남 → 중복 실행 잠금 해제','ok')});
+  });
+ } else later(2,()=>saveSnap(label));
+}
+function saveSnap(label){
+ for(let i=0;i<4;i++)setTimeout(()=>send('batch','db','var(--acc)',800),i*160);
+ later(1.5,()=>{col=label;log(label+' 스냅샷 저장 완료');N.batch.busy=false;nodeState('batch');stats();
+  if(label.endsWith(':00'))later(3,()=>rank(label))});
+}
+function rank(label){
+ N.batch.busy=true;nodeState('batch','순위 계산','acc');log(label+' 회차 순위 계산');
+ later(3,()=>{
+  if($('fPartial').checked){$('fPartial').checked=false;nodeState('batch','공개 보류','bad');
+   send('batch','db','var(--bad)',800);
+   log(label+' 회차는 대시보드 집계가 빠져 공개하지 않음','bad');log('방문자에게는 '+pub+' 회차를 계속 보여 줌','bad');
+   later(2,()=>{N.batch.busy=false;nodeState('batch')});return}
+  nodeState('batch','순위 저장','ok');send('batch','db','var(--ok)',800,()=>{
+   log('순위와 계산 지표를 한 트랜잭션으로 교체 · 커밋','ok');
+   send('batch','redis','var(--ok)',800,()=>{pub=label;log('커밋 후 캐시 비움 → '+label+' 회차 공개','ok');stats();N.batch.busy=false;nodeState('batch')});
+  });
+ });
+}
+function visit(){
+ send('user','nginx','var(--mute)',500,()=>send('nginx','web','var(--mute)',450,()=>send('web','api','var(--mute)',450,()=>{
+  if($('fRedis').checked){send('api','redis','var(--bad)',380,()=>{if($('fRedis').checked){mark.setAttribute('opacity',1);flash('redis','bad')}send('api','db','var(--ink)',500,stats)})}
+  else send('api','redis','var(--ink)',420,stats);
+ })));
+}
+$('fRedis').addEventListener('change',e=>{if(e.target.checked){log('Redis 조회 실패 → MySQL에서 바로 응답','bad');nodeState('redis','연결 실패','bad')}else{mark.setAttribute('opacity',0);nodeState('redis');log('Redis 복구 · 캐시 조회 재개','ok')}stats()});
+$('fTimeout').addEventListener('change',e=>{if(e.target.checked)log('다음 정각의 후보 수집이 제한 시간을 넘기도록 설정')});
+$('fPartial').addEventListener('change',e=>{if(e.target.checked)log('다음 회차의 대시보드 집계가 빠지도록 설정')});
+$('play').addEventListener('click',()=>{running=!running;$('play').textContent=running?'일시정지':'재생';$('play').setAttribute('aria-pressed',String(!running))});
+$('speed').addEventListener('change',e=>speed=+e.target.value);
+if(!running){$('play').textContent='재생';$('play').setAttribute('aria-pressed','true')}
+
+let last=performance.now(),visitAcc=0;
+function frame(now){
+ const dt=Math.min(100,now-last);last=now;
+ if(running){
+  const prev=sim;sim+=dt/1000*speed;
+  if(Math.floor(prev/30)!==Math.floor(sim/30)){sim=Math.floor(sim/30)*30+0.0001;collect()}
+  for(let i=timers.length-1;i>=0;i--)if(sim>=timers[i].at){const f=timers[i].fn;timers.splice(i,1);f()}
+  visitAcc+=dt;if(visitAcc>1100/Math.max(1,speed/3)){visitAcc=0;visit()}
+  $('clock').textContent=fmt(sim);
+  for(let i=dots.length-1;i>=0;i--){const o=dots[i];o.t+=dt/o.ms*(speed/3>1?Math.min(2,speed/3):1);
+   const p=Math.min(1,o.t),[x,y]=o.at(p);o.d.setAttribute('cx',x);o.d.setAttribute('cy',y);
+   if(p>=1){o.d.remove();dots.splice(i,1);o.cb&&o.cb()}}
+ }
+ requestAnimationFrame(frame);
+}
+log('21:30 스냅샷 저장 완료');log('21:00 회차 공개 중','ok');stats();
+requestAnimationFrame(frame);
+
+/* ---------- 2. Collection race ---------- */
+const CH=16,SLOTS=8,SAVE=9;
+const resp=[...Array(CH)].map((_,i)=>8+((i*7)%11)+(i%3));
+function schedule(){const free=Array(SLOTS).fill(0);const order=resp.map((r,i)=>[r,i]).sort((a,b)=>a[0]-b[0]);const out=[];
+ for(const [r,i] of order){free.sort((a,b)=>a-b);const s=Math.max(r,free[0]);free[0]=s+SAVE;out[i]={r,s,e:s+SAVE}}
+ const end=Math.max(...out.map(o=>o.e));const k=35/end;return out.map(o=>({r:o.r*k,s:o.s*k,e:o.e*k}))}
+const plan=schedule();
+$('chunks').innerHTML=plan.map((_,i)=>`<div class="chunk wait" id="ch${i}">${i<15?'50개':'40개'}</div>`).join('');
+$('slots').innerHTML='DB 동시 저장 '+Array(SLOTS).fill('<i></i>').join('')+' <span id="slotN">0 / 8</span>';
+const mmss=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+let raceId=0;
+function race(){const id=++raceId;const t0=performance.now();const K=20;
+ function tick(now){if(id!==raceId)return;const s=(now-t0)/1000*K;
+  const b=Math.min(s,564);$('tB').textContent=b>=564?'9:24 완료':mmss(b);$('bB').style.width=(b/564*100)+'%';
+  const a=Math.min(s,35);$('tA').textContent=a>=35?'0:35 완료':mmss(a);$('bA').style.width=(a/35*100)+'%';
+  let on=0;plan.forEach((p,i)=>{const c=$('ch'+i);const st=a>=p.e?'done':a>=p.s?'save':a>=p.r?'que':'wait';if(st==='save')on++;if(c.dataset.s!==st){c.dataset.s=st;c.className='chunk '+st}});
+  if(a>=35)on=0;[...$('slots').querySelectorAll('i')].forEach((x,i)=>x.classList.toggle('on',i<on));$('slotN').textContent=on+' / 8';
+  if(s<564)requestAnimationFrame(tick)}
+ requestAnimationFrame(tick)}
+$('race').addEventListener('click',race);
+if(reduce){$('tB').textContent='9:24 완료';$('bB').style.width='100%';$('tA').textContent='0:35 완료';$('bA').style.width='100%';plan.forEach((_,i)=>$('ch'+i).className='chunk done')}
+else{const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){race();io.disconnect()}},{threshold:.4});io.observe($('collect'))}
+
+/* ---------- 3. Rolling deploy ---------- */
+const OLD='a1b2c3d',NEW='9f8e7d6';
+const CT=[['api-1'],['api-2'],['web-1'],['web-2'],['shorts'],['gateway']];
+const PL=['커밋 SHA 형식 확인 (40자)','배포 잠금','설정 파일 검증','이미지 받기 · API, 메인, Shorts','api-1 교체 → 상태 검사 → Nginx 반영','api-2 교체 → 상태 검사 → Nginx 반영','web-1 교체 → 상태 검사','web-2 교체 → 상태 검사','shorts 교체 · 1대라 잠깐 끊김','배포한 SHA 기록'];
+const DTARGET={4:'api-1',5:'api-2',6:'web-1',7:'web-2',8:'shorts'};
+let dRun=0;const cs={};
+const wait=ms=>new Promise(r=>setTimeout(r,reduce?0:ms));
+function drawCt(){$('dCtr').innerHTML=CT.map(([id])=>{const c=cs[id];return `<div class="box ${c.cls}"><b>${id}</b><span>${c.txt}</span></div>`}).join('')}
+function setCt(id,cls,txt){cs[id]={cls,txt};drawCt()}
+function traffic(){const a=cs['api-1'].cls,b=cs['api-2'].cls;const up=x=>x!=='busy'&&x!=='fail';
+ const p=up(a)&&up(b)?50:up(a)?100:up(b)?0:50;$('dA1').style.width=p+'%';$('dA2').style.width=(100-p)+'%';$('dA1t').textContent='api-1 '+p+'%';$('dA2t').textContent='api-2 '+(100-p)+'%'}
+function dReset(){dRun++;for(const [id] of CT)cs[id]={cls:'',txt:id==='gateway'?'요청 분배 중':'실행 중 · '+OLD};drawCt();traffic();
+ const tag=$('dScn').value==='tag'?'latest':NEW+'…(40자)';$('dCmd').textContent='IMAGE_TAG='+tag+' ./deploy-prod.sh app';
+ $('dPlan').innerHTML=PL.map(t=>`<li>${t}</li>`).join('');$('dRes').textContent='';$('dRes').className='result';$('dRun').disabled=false}
+async function deploy(){const id=++dRun;$('dRun').disabled=true;const scn=$('dScn').value;const li=[...$('dPlan').children];
+ const fin=(ok,msg)=>{if(id!==dRun)return;$('dRes').className='result '+(ok?'ok':'bad');$('dRes').textContent=msg;li.forEach(l=>{if(!l.className)l.className='off'})};
+ for(let i=0;i<PL.length;i++){if(id!==dRun)return;li[i].className='now';
+  const t=DTARGET[i];
+  if(t){setCt(t,'busy','다시 띄우는 중');traffic();await wait(700);if(id!==dRun)return;setCt(t,'busy','상태 검사 중');await wait(700);if(id!==dRun)return;
+   if(scn==='health'&&t==='api-2'){setCt(t,'fail','상태 검사 실패');traffic();li[i].className='bad';
+    return fin(false,'api-2 상태 검사 실패 → 즉시 중단. 나머지 교체와 SHA 기록은 하지 않습니다. 이전 SHA로 다시 실행하면 되돌아갑니다.')}
+   setCt(t,'new','실행 중 · '+NEW);setCt('gateway','busy','설정 확인 · 반영');traffic();await wait(350);if(id!==dRun)return;setCt('gateway','','요청 분배 중')}
+  else await wait(500);
+  if(id!==dRun)return;
+  if(scn==='tag'&&i===0){li[i].className='bad';return fin(false,'시작하지 않음 · 검증된 커밋 SHA를 지정해야 합니다.')}
+  if(scn==='pull'&&i===3){li[i].className='bad';return fin(false,'이미지 받기 실패 → 아무것도 교체하지 않음. 기존 버전이 그대로 서비스됩니다.')}
+  li[i].className='ok'}
+ fin(true,'배포 완료 · 교체하는 동안에도 다른 인스턴스가 요청을 받았습니다.')}
+$('dRun').addEventListener('click',deploy);$('dReset').addEventListener('click',dReset);$('dScn').addEventListener('change',dReset);dReset();
+
+/* ---------- 4. Security layers ---------- */
+const LY=[['네트워크','80 · 443 포트만 외부에 공개'],['Nginx','HTTPS · 요청 횟수 제한 · 문서 경로 차단'],['Spring Security','관리자 권한 · 토큰 확인'],['애플리케이션','요청 출처 확인 · 로그인 상태 확인'],['응답','캐시 금지 · 보안 헤더']];
+const AT=[
+ ['DB에 직접 접속','외부에서 MySQL 3306 포트 연결',0,'connect tubeten.co.kr:3306\n→ 연결 거부','MySQL, Redis, API 포트는 서버 밖으로 열지 않고 컨테이너끼리만 통신합니다. 외부에서 닿는 곳은 Nginx 하나입니다.'],
+ ['관리자 비밀번호 대입','같은 IP에서 로그인 반복 시도',1,'POST /api/admin/auth/login\n→ 429 Too Many Requests','관리자 로그인은 IP당 분당 10회로 제한합니다. 공개 API는 분당 120회, 문의는 분당 5회처럼 용도마다 한도를 따로 뒀습니다.'],
+ ['로그인 없이 관리자 API 호출','토큰 없이 관리자 기능 요청',2,'GET /api/admin/rankings/v2\n→ 401 인증이 필요합니다','관리자 API는 ADMIN 권한이 있는 토큰만 통과합니다.'],
+ ['유출된 관리자 토큰 재사용','비밀번호를 바꾸기 전에 발급된 토큰',2,'Authorization: Bearer eyJ… (이전 토큰)\n→ 401 인증되지 않음','비밀번호를 바꾸면 기존 토큰이 모두 무효가 됩니다. 토큰마다 발급 당시의 버전을 담고, 요청마다 현재 버전과 비교합니다.'],
+ ['다른 사이트에서 회원 요청 위조','CSRF로 회원 정보 변경 시도',3,'PUT /api/member/account\nOrigin: https://evil.example\n→ 403 MEMBER_ORIGIN_REJECTED','회원 쿠키는 다른 사이트의 요청에 붙지 않도록 발급하고(SameSite), 정보를 바꾸는 요청은 출처(Origin)가 TubeTen인지 한 번 더 확인합니다.'],
+ ['비회원이 회원 전용 리포트 요청','지난 주차 리포트 조회',3,'GET /api/trends/KR/2026-W45\n→ 401 REPORT_MEMBER_REQUIRED\nCache-Control: no-store, private','로그인 상태를 먼저 확인합니다. 응답에는 캐시 금지를 붙여, 중간 서버에 회원 전용 내용이 남지 않게 했습니다.']
+];
+$('atk').innerHTML=AT.map((a,i)=>`<button id="atk${i}" aria-pressed="false">${a[0]}<small>${a[1]}</small></button>`).join('');
+function pick(i){const [,,stop,res,why]=AT[i];
+ AT.forEach((_,k)=>$('atk'+k).setAttribute('aria-pressed',String(k===i)));
+ $('layers').innerHTML=LY.map(([t,d],k)=>{const c=k<stop?'pass':k===stop?'stop':'rest';const m=c==='pass'?'통과':c==='stop'?'차단':'';
+  return `<div class="ly ${c}"><b>${t}</b><small>${d}</small><em>${m}</em></div>`}).join('');
+ $('sRes').textContent=res;$('sWhy').textContent=why}
+AT.forEach((_,i)=>$('atk'+i).addEventListener('click',()=>pick(i)));pick(4);
+}
+</script>
+</body>
+</html>
